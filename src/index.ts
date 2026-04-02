@@ -24,7 +24,7 @@ app.use(cors({
   origin: '*', // Configure appropriately for production, for example:
   // origin: ['https://your-remote-domain.com', 'https://your-other-remote-domain.com'],
   exposedHeaders: ['Mcp-Session-Id'],
-  allowedHeaders: ['Content-Type', 'mcp-session-id'],
+  allowedHeaders: ['Content-Type', 'mcp-session-id', 'Authorization'],
 }));
 
 // Map to store transports by session ID
@@ -41,8 +41,8 @@ app.post('/mcp', async (req, res) => {
   if (sessionId && transports[sessionId]) {
     // Reuse existing transport
     transport = transports[sessionId];
-  } else if (!sessionId && isInitializeRequest(req.body)) {
-    // New initialization request
+  } else if (isInitializeRequest(req.body)) {
+    // New initialization request (allow even if an unknown/expired session id was provided)
     transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sessionId) => {
@@ -61,7 +61,11 @@ app.post('/mcp', async (req, res) => {
         delete transports[transport.sessionId];
       }
     };
-    const server = getServer();
+    // Extract Bearer token from Authorization header if present
+    const authHeader = req.headers['authorization'] as string | undefined;
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+
+    const server = getServer(bearerToken);
 
     // Connect to the MCP server
     await server.connect(transport);
@@ -71,7 +75,7 @@ app.post('/mcp', async (req, res) => {
       jsonrpc: '2.0',
       error: {
         code: -32000,
-        message: 'Bad Request: No valid session ID provided',
+        message: 'Bad Request: No valid session ID provided. Send initialize first (without mcp-session-id), then reuse returned Mcp-Session-Id for tools/call.',
       },
       id: null,
     });
@@ -102,7 +106,7 @@ app.get('/mcp', handleSessionRequest);
 app.delete('/mcp', handleSessionRequest);
 
 app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'healthy', tools: 1 });
+  res.status(200).json({ status: 'healthy', tools: 8 });
 });
 
 app.listen(8080, () => {
